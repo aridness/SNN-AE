@@ -9,7 +9,6 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
 try:
-    import nir
     from snntorch.export_nir import export_to_nir
 except ImportError:
     pass
@@ -100,41 +99,41 @@ class SNNAE(nn.Module):
                 self.decoder_layers.append( nn.Linear( self.decoder_layer_dims[0], self.input_dim )  )
                 self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh*1000 ) )
         else:
-            import brevitas.nn as qnn
+            import brevitas.nn as qnn # type: ignore
             from snntorch.functional import quant
             self.quant_input = qnn.QuantIdentity(bit_width=self.qpr, return_quant_tensor=True)
-            q_lif = quant.state_quant(num_bits=self.qpr, uniform=True, threshold=self.thresh)
+            q_lif = quant.state_quant(num_bits=self.qpr, uniform=True, threshold=self.thresh) # type: ignore
             # init encoder layers
             self.encoder_layers = []
             self.encoder_layers.append( qnn.QuantLinear(self.input_dim, self.encoder_layer_dims[0], bias=True, weight_bit_width=self.qpr) )
-            self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+            self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
             if self.num_layers > 1:
                 for i, _ in enumerate(self.encoder_layer_dims):
                     if i == self.num_layers-1:
                         self.encoder_layers.append( qnn.QuantLinear(self.encoder_layer_dims[i],self.latent_dim, bias=True, weight_bit_width=self.qpr)  )
-                        self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+                        self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
                     else:
                         self.encoder_layers.append( qnn.QuantLinear(self.encoder_layer_dims[i], self.encoder_layer_dims[i+1], bias=True, weight_bit_width=self.qpr)  )
-                        self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+                        self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
             else:
                 self.encoder_layers.append( qnn.QuantLinear(self.encoder_layer_dims[0], self.latent_dim, bias=True, weight_bit_width=self.qpr)  )
-                self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+                self.encoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
     
             # init decoder layers
             self.decoder_layers = []
             self.decoder_layers.append( qnn.QuantLinear(self.latent_dim, self.decoder_layer_dims[0], bias=True, weight_bit_width=self.qpr) )
-            self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+            self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
             if self.num_layers > 1:
                 for i, _ in enumerate(self.decoder_layer_dims):
                     if i == self.num_layers-1:
                         self.decoder_layers.append( qnn.QuantLinear(self.decoder_layer_dims[i], self.input_dim, bias=True, weight_bit_width=self.qpr)  )
-                        self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh*1000, state_quant=q_lif ) )
+                        self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh*1000, state_quant=q_lif ) ) # type: ignore
                     else:
                         self.decoder_layers.append( qnn.QuantLinear(self.decoder_layer_dims[i], self.decoder_layer_dims[i+1], bias=True, weight_bit_width=self.qpr)  )
-                        self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) )
+                        self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh, state_quant=q_lif ) ) # type: ignore
             else:
                 self.decoder_layers.append( qnn.QuantLinear(self.decoder_layer_dims[0], self.input_dim, bias=True, weight_bit_width=self.qpr)  )
-                self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh*1000, state_quant=q_lif ) )
+                self.decoder_layers.append( snn.Leaky( beta=self.beta, threshold=self.thresh*1000, state_quant=q_lif ) ) # type: ignore
 
         self.encoder_layers = nn.ModuleList( self.encoder_layers )
         self.decoder_layers = nn.ModuleList( self.decoder_layers )
@@ -161,8 +160,8 @@ class SNNAE(nn.Module):
         self.spikes = []
 
         # init hidden states at t=0
-        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
-        mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ]
+        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ] # type: ignore
+        mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ] # type: ignore
 
         # record the final layers
         spk_encode_rec = []
@@ -216,7 +215,7 @@ class SNNAE(nn.Module):
         latent_spikes = []
 
         # init hidden states at t=0
-        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
+        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ] # type: ignore
 
         for step in range(self.num_steps):
             cur_encode = self.encoder_layers[0]( x )
@@ -361,7 +360,7 @@ class SNNAE(nn.Module):
                 ld = np.reshape( latent_spikes, [nn,self.num_steps,self.latent_dim] )
                 ld = np.reshape( np.transpose(ld.mean(axis=0)), [self.num_steps * self.latent_dim] )
                 plt.bar([i for i in range(self.num_steps*self.latent_dim)], ld, facecolor='none', edgecolor='black', linewidth=2, label=labels[j])
-                plt.xticks([i for i in range(self.num_steps*self.latent_dim)], xlabels, fontsize=14)
+                plt.xticks([i for i in range(self.num_steps*self.latent_dim)], xlabels, fontsize=14) # type: ignore
                 plt.yticks(fontsize=14)
                 plt.xlabel('latent dim at step $t$', fontsize=16)
                 plt.ylabel('spiking activity', fontsize=16)
@@ -467,8 +466,8 @@ class SNNAEspike(nn.Module):
         self.spikes = []
 
         # init hidden states at t=0
-        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
-        mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ]
+        mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ] # type: ignore
+        mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ] # type: ignore
 
         # record the final layers
         spk_encode_rec = []
@@ -501,7 +500,7 @@ class SNNAEspike(nn.Module):
                     spk_decode, mem_decode[i] = self.decoder_layers[2*i+1]( cur_decode, mem_decode[i] )
                     self.spike_means.append( torch.mean( spk_decode ) )
 
-        return torch.mean(spk_decode, 1)
+        return torch.mean(spk_decode, 1) # type: ignore
 
     def train_model(self, dataloader, num_epochs=10):
         # loop epochs
@@ -672,7 +671,7 @@ class AE(nn.Module):
                         self.decoder_layers.append( nn.Linear( self.decoder_layer_dims[i], self.decoder_layer_dims[i+1] )  )
                         self.decoder_layers.append( nn.ReLU() )
         else:
-            import brevitas.nn as qnn
+            import brevitas.nn as qnn # type: ignore
             self.quant_input = qnn.QuantIdentity(bit_width=self.qpr, return_quant_tensor=True)
             # init encoder layers
             self.encoder_layers = []
