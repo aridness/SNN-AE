@@ -13,6 +13,9 @@ from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.font_manager import FontProperties
 
+from config import DATA_DIR
+
+
 labelfont = FontProperties()
 labelfont.set_family('serif')
 labelfont.set_name('Times New Roman')
@@ -33,16 +36,16 @@ labelfontsize = 16
 
 plt.rcParams["font.family"] = "Times New Roman"
 plt.rcParams["mathtext.default"] = "rm"
-plt.rcParams['text.usetex'] = True
+plt.rcParams['text.usetex'] = False
 
 def get_cms_data( num_events_per_class=20000, add_one_hot=False, pt_norm_method = "max_per_category", log_pt=False, pt_offset=0.0, drop_angles=False, spike=False, num_steps=50, gain=5 ):
 
     # paths
-    sm_file = "/home/b/Physics/snn-anomalies/data/background_for_training.h5"
-    h0_file = "/home/b/Physics/snn-anomalies/data/hToTauTau_13TeV_PU20_filtered.h5"
-    hc_file = "/home/b/Physics/snn-anomalies/data/hChToTauNu_13TeV_PU20_filtered.h5"
-    a4l_file = "/home/b/Physics/snn-anomalies/data/Ato4l_lepFilter_13TeV_filtered.h5"
-    lq_file = "/home/b/Physics/snn-anomalies/data/leptoquark_LOWMASS_lepFilter_13TeV_filtered.h5"
+    sm_file = os.path.join(DATA_DIR, "background_for_training.h5")
+    h0_file = os.path.join(DATA_DIR, "hToTauTau_13TeV_PU20_filtered.h5")
+    hc_file = os.path.join(DATA_DIR, "hChToTauNu_13TeV_PU20_filtered.h5")
+    a4l_file = os.path.join(DATA_DIR, "Ato4l_lepFilter_13TeV_filtered.h5")
+    lq_file = os.path.join(DATA_DIR, "leptoquark_LOWMASS_lepFilter_13TeV_filtered.h5")
 
     # load data
     with h5py.File(sm_file, 'r') as file:

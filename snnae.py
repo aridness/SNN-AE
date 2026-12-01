@@ -8,9 +8,13 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
-import nir
+try:
+    import nir
+    from snntorch.export_nir import export_to_nir
+except ImportError:
+    pass
+
 import snntorch as snn
-from snntorch.export_nir import export_to_nir
 
 from matplotlib import pyplot as plt
 import colorsys
@@ -35,7 +39,7 @@ tickfont.set_size(22)
 
 plt.rcParams["font.family"] = "Times New Roman"
 plt.rcParams["mathtext.default"] = "rm"
-plt.rcParams['text.usetex'] = True
+plt.rcParams['text.usetex'] = False
 
 # define Network
 class SNNAE(nn.Module):
@@ -157,13 +161,6 @@ class SNNAE(nn.Module):
         self.spikes = []
 
         # init hidden states at t=0
-        #mem1_encode = self.lif1_encode.init_leaky()
-        #mem2_encode = self.lif2_encode.init_leaky()
-
-        #mem1_decode = self.lif1_decode.init_leaky()
-        #mem2_decode = self.lif2_decode.init_leaky()
-
-        # init hidden states at t=0
         mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
         mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ]
 
@@ -172,35 +169,6 @@ class SNNAE(nn.Module):
         mem_encode_rec = []
         spk_decode_rec = []
         mem_decode_rec = []
-
-        #for step in range(self.num_steps):
-
-            # x shape: ( N, input_dim )
-            # ( N, hidden_dim )
-            #cur1_encode = self.fc1_encode( x )
-            # ( N, hidden_dim ), ( N, hidden_dim )
-            #spk1_encode, mem1_encode = self.lif1_encode( cur1_encode, mem1_encode )
-            # ( N, latent_dim )
-            #cur2_encode = self.fc2_encode( spk1_encode )
-            # ( N, latent_dim ), ( N, latent_dim )
-            #spk2_encode, mem2_encode = self.lif2_encode( cur2_encode, mem2_encode )
-
-            #spk_encode_rec.append( spk2_encode )
-            #mem_encode_rec.append( mem2_encode )
-        
-        #for step in range(self.num_steps):
-            # ( N, hidden_dim )
-            #cur1_decode = self.fc1_decode( spk_encode_rec[step] )
-            # ( N, hidden_dim ), ( N, hidden_dim )
-            #spk1_decode, mem1_decode = self.lif1_decode( cur1_decode, mem1_decode )
-            # ( N, input_dim )
-            #cur2_decode = self.fc2_decode( spk1_decode )
-            # ( N, input_dim ), # ( N, input_dim )
-            #spk2_decode, mem2_decode = self.lif2_decode( cur2_decode, mem2_decode )
-
-            #spk_decode_rec.append( spk2_decode )
-            #mem_decode_rec.append( mem2_decode )
-
 
         for step in range(self.num_steps):
             cur_encode = self.encoder_layers[0]( x )
@@ -250,10 +218,6 @@ class SNNAE(nn.Module):
         # init hidden states at t=0
         mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
 
-        # record the final layers
-        spk_encode_rec = []
-        mem_encode_rec = []
-
         for step in range(self.num_steps):
             cur_encode = self.encoder_layers[0]( x )
             spk_encode, mem_encode[0] = self.encoder_layers[1]( cur_encode, mem_encode[0] )
@@ -301,8 +265,8 @@ class SNNAE(nn.Module):
                 data = data.to(self.device)
                 mem_rec = self.forward( data )
                 loss_vals = self.loss_eval( mem_rec, data )
-                eval_losses.append( loss_vals.detach().numpy().sum(axis=-1) )
-                eval_labels.append( labels.detach().numpy() )
+                eval_losses.append( loss_vals.detach().cpu().numpy().sum(axis=-1) )
+                eval_labels.append( labels.detach().cpu().numpy() )
         eval_losses = np.concatenate( eval_losses, axis=-1 ).reshape(-1)
         eval_labels = np.concatenate( eval_labels, axis=-1 ).reshape(-1)
         fpr, tpr, thresholds = roc_curve( eval_labels, eval_losses )
@@ -321,8 +285,9 @@ class SNNAE(nn.Module):
             for data, labels in eval_batch:
                 data = data.to(self.device)
                 mem_rec = self.forward( data )
-                eval_spikes += np.mean( [x for xs in self.spikes for x in xs] )
-        return np.mean(eval_spikes)
+                batch_mean = torch.cat([xs.detach().cpu().flatten() for xs in self.spikes]).mean().item()
+                eval_spikes.append( batch_mean )
+        return float(np.mean(eval_spikes))
 
     def plot_roc_curve(self, test_dataloader, labels=None, savefig=None, show_plots=True):
         eval_losses, eval_labels, roc_auc, inv_fpr_at_0_3 = self.eval_model(test_dataloader)
@@ -391,7 +356,7 @@ class SNNAE(nn.Module):
                 nn = 0
                 for data, _ in train_batch:
                     nn += len(data)
-                    latent_spikes.append( self.encode( data ) )
+                    latent_spikes.append( [s.detach().cpu().numpy() for s in self.encode( data )] )
                 latent_spikes = np.array(latent_spikes)
                 ld = np.reshape( latent_spikes, [nn,self.num_steps,self.latent_dim] )
                 ld = np.reshape( np.transpose(ld.mean(axis=0)), [self.num_steps * self.latent_dim] )
@@ -403,7 +368,6 @@ class SNNAE(nn.Module):
                 plt.legend( loc='best', fontsize=16 )
                 if ylims != None:
                     plt.ylim(ylims)
-                #plt.tight_layout()
                 if savefig:
                     plt.savefig(savefig, dpi=500, bbox_inches="tight")
                 if show_plots:
@@ -421,7 +385,6 @@ class SNNAE(nn.Module):
             ax.set_yscale('log')
         ax.legend(loc="best", fontsize=16)
         ax.tick_params(labelsize=14)
-        #plt.tight_layout()
         ax.grid(True)
         if savefig:
             fig.savefig(savefig, dpi=500, bbox_inches="tight")
@@ -452,17 +415,6 @@ class SNNAEspike(nn.Module):
         self.hidden_dim = hidden_dim
         self.dtype = torch.float
         self.device = torch.device("cuda") if torch.cuda.is_available() else torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
-        
-        # init layers
-        #self.fc1_encode = nn.Linear( self.input_dim, self.hidden_dim )
-        #self.lif1_encode = snn.Leaky( beta=self.beta, threshold=self.thresh )
-        #self.fc2_encode = nn.Linear( self.hidden_dim, self.latent_dim )
-        #self.lif2_encode = snn.Leaky( beta=self.beta, threshold=self.thresh  )
-
-        #self.fc1_decode = nn.Linear( self.latent_dim, self.hidden_dim )
-        #self.lif1_decode = snn.Leaky( beta=self.beta, threshold=self.thresh  )
-        #self.fc2_decode = nn.Linear( self.hidden_dim, self.input_dim )
-        #self.lif2_decode = snn.Leaky( beta=self.beta, threshold=self.thresh  )
 
         # init encoder layers
         self.encoder_layers = []
@@ -515,13 +467,6 @@ class SNNAEspike(nn.Module):
         self.spikes = []
 
         # init hidden states at t=0
-        #mem1_encode = self.lif1_encode.init_leaky()
-        #mem2_encode = self.lif2_encode.init_leaky()
-
-        #mem1_decode = self.lif1_decode.init_leaky()
-        #mem2_decode = self.lif2_decode.init_leaky()
-
-        # init hidden states at t=0
         mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ]
         mem_decode = [ lif.init_leaky() for i,lif in enumerate(self.decoder_layers) if i%2==1 ]
 
@@ -531,39 +476,8 @@ class SNNAEspike(nn.Module):
         spk_decode_rec = []
         mem_decode_rec = []
 
-        #for step in range(self.num_steps):
-
-            # x shape: ( N, input_dim )
-            # ( N, hidden_dim )
-            #cur1_encode = self.fc1_encode( x )
-            # ( N, hidden_dim ), ( N, hidden_dim )
-            #spk1_encode, mem1_encode = self.lif1_encode( cur1_encode, mem1_encode )
-            # ( N, latent_dim )
-            #cur2_encode = self.fc2_encode( spk1_encode )
-            # ( N, latent_dim ), ( N, latent_dim )
-            #spk2_encode, mem2_encode = self.lif2_encode( cur2_encode, mem2_encode )
-
-            #spk_encode_rec.append( spk2_encode )
-            #mem_encode_rec.append( mem2_encode )
-        
-        #for step in range(self.num_steps):
-            # ( N, hidden_dim )
-            #cur1_decode = self.fc1_decode( spk_encode_rec[step] )
-            # ( N, hidden_dim ), ( N, hidden_dim )
-            #spk1_decode, mem1_decode = self.lif1_decode( cur1_decode, mem1_decode )
-            # ( N, input_dim )
-            #cur2_decode = self.fc2_decode( spk1_decode )
-            # ( N, input_dim ), # ( N, input_dim )
-            #spk2_decode, mem2_decode = self.lif2_decode( cur2_decode, mem2_decode )
-
-            #spk_decode_rec.append( spk2_decode )
-            #mem_decode_rec.append( mem2_decode )
-
-
         for step in range(num_steps):
-            # (B, steps, layer[0])
             cur_encode = self.encoder_layers[0]( x )
-            # (B, steps, layer[1])
             spk_encode, mem_encode[0] = self.encoder_layers[1]( cur_encode, mem_encode[0] )
             self.spike_means.append( torch.mean( spk_encode ) )
             if self.num_layers > 1:
@@ -571,12 +485,9 @@ class SNNAEspike(nn.Module):
                     if i==0:
                         continue
                     cur_encode = self.encoder_layers[2*i]( spk_encode )
-                    # (B, steps, layer[i])
                     spk_encode, mem_encode[i] = self.encoder_layers[2*i+1]( cur_encode, mem_encode[i] )
                     self.spike_means.append( torch.mean( spk_encode ) )
-                    # (B, steps, layer[i])
             spk_encode_rec.append( spk_encode )
-            #mem_encode_rec.append( mem_encode[-1] )
 
         for step in range(num_steps):
             cur_decode = self.decoder_layers[0]( spk_encode_rec[step] )
@@ -589,7 +500,6 @@ class SNNAEspike(nn.Module):
                     cur_decode = self.decoder_layers[2*i]( spk_decode )
                     spk_decode, mem_decode[i] = self.decoder_layers[2*i+1]( cur_decode, mem_decode[i] )
                     self.spike_means.append( torch.mean( spk_decode ) )
-            #spk_decode_rec.append( spk_decode )
 
         return torch.mean(spk_decode, 1)
 
@@ -611,7 +521,6 @@ class SNNAEspike(nn.Module):
                 n_events_in_epoch += 1
             epoch_loss = epoch_loss / n_events_in_epoch
             self.loss_hist.append( epoch_loss )
-            #print( "epoch " + str(epoch) + " - " + "loss: " + str( epoch_loss ) )
 
     def eval_model(self, test_dataloader):
         self.eval()
@@ -623,8 +532,8 @@ class SNNAEspike(nn.Module):
                 data = data.to(self.device)
                 spk_rec = self.forward( data )
                 loss_vals = self.loss_eval( spk_rec, torch.mean( data, 1 ) )
-                eval_losses.append( loss_vals.detach().numpy().sum(axis=-1) )
-                eval_labels.append( labels.detach().numpy() )
+                eval_losses.append( loss_vals.detach().cpu().numpy().sum(axis=-1) )
+                eval_labels.append( labels.detach().cpu().numpy() )
         eval_losses = np.concatenate( eval_losses, axis=-1 ).reshape(-1)
         eval_labels = np.concatenate( eval_labels, axis=-1 ).reshape(-1)
         fpr, tpr, thresholds = roc_curve( eval_labels, eval_losses )
@@ -643,8 +552,9 @@ class SNNAEspike(nn.Module):
             for data, labels in eval_batch:
                 data = data.to(self.device)
                 spk_rec = self.forward( data )
-                eval_spikes += self.spikes
-        return np.mean(eval_spikes)
+                if len(self.spike_means) > 0:
+                    eval_spikes.append( torch.stack(self.spike_means).detach().cpu().mean().item() )
+        return float(np.mean(eval_spikes)) if eval_spikes else 0.0
 
     def plot_roc_curve(self, test_dataloader, labels=None, savefig=None):
         eval_losses, eval_labels, roc_auc, inv_fpr_at_0_3 = self.eval_model(test_dataloader)
@@ -706,7 +616,6 @@ class SNNAEspike(nn.Module):
         ax.set_ylabel(r'Loss', fontsize=16)
         if log_yscale:
             ax.set_yscale('log')
-        #ax.legend(loc="upper right")
         ax.grid(True)
         if savefig:
             fig.savefig(savefig, dpi=500)
@@ -832,7 +741,6 @@ class AE(nn.Module):
                 n_events_in_epoch += 1
             epoch_loss = epoch_loss / n_events_in_epoch
             self.loss_hist.append( epoch_loss )
-            #print( "epoch " + str(epoch) + " - " + "loss: " + str( epoch_loss ) )
 
     def eval_model(self, test_dataloader):
         self.eval()
@@ -844,8 +752,8 @@ class AE(nn.Module):
                 data = data.to(self.device)
                 mem_rec = self.forward( data )
                 loss_vals = self.loss_eval( mem_rec, data )
-                eval_losses.append( loss_vals.detach().numpy().sum(axis=-1) )
-                eval_labels.append( labels.detach().numpy() )
+                eval_losses.append( loss_vals.detach().cpu().numpy().sum(axis=-1) )
+                eval_labels.append( labels.detach().cpu().numpy() )
         eval_losses = np.concatenate( eval_losses, axis=-1 ).reshape(-1)
         eval_labels = np.concatenate( eval_labels, axis=-1 ).reshape(-1)
         fpr, tpr, thresholds = roc_curve( eval_labels, eval_losses )
@@ -923,4 +831,3 @@ class AE(nn.Module):
             fig.savefig(savefig, dpi=500, bbox_inches="tight")
         if show_plots:
             plt.show()
-
