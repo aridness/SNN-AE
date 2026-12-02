@@ -209,6 +209,7 @@ class SNNAE(nn.Module):
 
     def encode(self, x):
         self.eval()
+        x = x.to(self.device)
         if self.quant:
             x = self.quant_input( x )
         
@@ -231,7 +232,7 @@ class SNNAE(nn.Module):
                 spk_encode, mem_encode[1] = self.encoder_layers[3]( cur_encode, mem_encode[1] )
             latent_spikes.append( spk_encode )
         self.train()
-        return latent_spikes
+        return torch.stack(latent_spikes, dim=1)  # (batch, num_steps, latent_dim)
 
     def train_model(self, dataloader, num_epochs=10):
         # loop epochs
@@ -345,27 +346,23 @@ class SNNAE(nn.Module):
             plt.show()
 
     def plot_latent_space_reps(self, test_dataloaders, labels, xlabels=None, ylims=None, savefig=None, show_plots=True):
-        if xlabels == None:
-            xlabels = [i for i in range(self.num_steps*self.latent_dim)]
+        if xlabels is None:
+            xlabels = [i for i in range(self.num_steps * self.latent_dim)]
         with torch.no_grad():
             for j, test_dataloader in enumerate(test_dataloaders):
                 plt.clf()
-                train_batch = iter(test_dataloader)
                 latent_spikes = []
-                nn = 0
-                for data, _ in train_batch:
-                    nn += len(data)
-                    latent_spikes.append( [s.detach().cpu().numpy() for s in self.encode( data )] )
-                latent_spikes = np.array(latent_spikes)
-                ld = np.reshape( latent_spikes, [nn,self.num_steps,self.latent_dim] )
-                ld = np.reshape( np.transpose(ld.mean(axis=0)), [self.num_steps * self.latent_dim] )
-                plt.bar([i for i in range(self.num_steps*self.latent_dim)], ld, facecolor='none', edgecolor='black', linewidth=2, label=labels[j])
-                plt.xticks([i for i in range(self.num_steps*self.latent_dim)], xlabels, fontsize=14) # type: ignore
+                for data, _ in test_dataloader:
+                    latent_spikes.append(self.encode(data).detach().cpu().numpy())
+                ld = np.concatenate(latent_spikes, axis=0)  # (N, num_steps, latent_dim)
+                ld = np.reshape(np.transpose(ld.mean(axis=0)), [self.num_steps * self.latent_dim])
+                plt.bar([i for i in range(self.num_steps * self.latent_dim)], ld, facecolor='none', edgecolor='black', linewidth=2, label=labels[j])
+                plt.xticks([i for i in range(self.num_steps * self.latent_dim)], xlabels, fontsize=14) # type: ignore
                 plt.yticks(fontsize=14)
                 plt.xlabel('latent dim at step $t$', fontsize=16)
                 plt.ylabel('spiking activity', fontsize=16)
-                plt.legend( loc='best', fontsize=16 )
-                if ylims != None:
+                plt.legend(loc='best', fontsize=16)
+                if ylims is not None:
                     plt.ylim(ylims)
                 if savefig:
                     plt.savefig(savefig, dpi=500, bbox_inches="tight")
