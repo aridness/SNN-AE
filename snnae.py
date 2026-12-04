@@ -157,7 +157,8 @@ class SNNAE(nn.Module):
         if self.quant:
             x = self.quant_input( x )
         
-        self.spikes = []
+        if not self.training:
+            self.spikes = []
 
         # init hidden states at t=0
         mem_encode = [ lif.init_leaky() for i,lif in enumerate(self.encoder_layers) if i%2==1 ] # type: ignore
@@ -169,39 +170,45 @@ class SNNAE(nn.Module):
         spk_decode_rec = []
         mem_decode_rec = []
 
+        cur_encode_0 = self.encoder_layers[0]( x )
         for step in range(self.num_steps):
-            cur_encode = self.encoder_layers[0]( x )
-            spk_encode, mem_encode[0] = self.encoder_layers[1]( cur_encode, mem_encode[0] )
-            self.spikes += spk_encode
+            spk_encode, mem_encode[0] = self.encoder_layers[1]( cur_encode_0, mem_encode[0] )
+            if not self.training:
+                self.spikes.append( spk_encode.detach() )
             if self.num_layers > 1:
                 for i in range(self.num_layers+1):
                     if i==0:
                         continue
                     cur_encode = self.encoder_layers[2*i]( spk_encode )
                     spk_encode, mem_encode[i] = self.encoder_layers[2*i+1]( cur_encode, mem_encode[i] )
-                    self.spikes += spk_encode
+                    if not self.training:
+                        self.spikes.append( spk_encode.detach() )
             else:
                 cur_encode = self.encoder_layers[2]( spk_encode )
                 spk_encode, mem_encode[1] = self.encoder_layers[3]( cur_encode, mem_encode[1] )
-                self.spikes += spk_encode
+                if not self.training:
+                    self.spikes.append( spk_encode.detach() )
             spk_encode_rec.append( spk_encode )
             mem_encode_rec.append( mem_encode[-1] )
 
         for step in range(self.num_steps):
             cur_decode = self.decoder_layers[0]( spk_encode_rec[step] )
             spk_decode, mem_decode[0] = self.decoder_layers[1]( cur_decode, mem_decode[0] )
-            self.spikes += spk_decode
+            if not self.training:
+                self.spikes.append( spk_decode.detach() )
             if self.num_layers > 1:
                 for i in range(self.num_layers+1):
                     if i==0:
                         continue
                     cur_decode = self.decoder_layers[2*i]( spk_decode )
                     spk_decode, mem_decode[i] = self.decoder_layers[2*i+1]( cur_decode, mem_decode[i] )
-                    self.spikes += spk_decode
+                    if not self.training:
+                        self.spikes.append( spk_decode.detach() )
             else:
                 cur_decode = self.decoder_layers[2]( spk_decode )
                 spk_decode, mem_decode[1] = self.decoder_layers[3]( cur_decode, mem_decode[1] )
-                self.spikes += spk_decode
+                if not self.training:
+                    self.spikes.append( spk_decode.detach() )
             spk_decode_rec.append( spk_decode )
             mem_decode_rec.append( mem_decode[-1] )
 
@@ -243,7 +250,7 @@ class SNNAE(nn.Module):
             for data, _ in train_batch:
                 data = data.to(self.device)
                 self.train()
-                mem_rec = self.forward( data )
+                mem_rec = self( data )
                 loss_val = self.loss( mem_rec, data )
                 self.optimizer.zero_grad()
                 loss_val.backward()
@@ -285,7 +292,7 @@ class SNNAE(nn.Module):
             for data, labels in eval_batch:
                 data = data.to(self.device)
                 mem_rec = self.forward( data )
-                batch_mean = torch.cat([xs.detach().cpu().flatten() for xs in self.spikes]).mean().item()
+                batch_mean = torch.cat([xs.detach().flatten() for xs in self.spikes]).mean().item()
                 eval_spikes.append( batch_mean )
         return float(np.mean(eval_spikes))
 
@@ -728,7 +735,7 @@ class AE(nn.Module):
             for data, _ in train_batch:
                 data = data.to(self.device)
                 self.train()
-                mem_rec = self.forward( data )
+                mem_rec = self( data )
                 loss_val = self.loss( mem_rec, data )
                 self.optimizer.zero_grad()
                 loss_val.backward()
