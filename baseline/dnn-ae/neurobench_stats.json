@@ -1,0 +1,62 @@
+{
+  "summary": {
+    "Footprint": {
+      "mean": 6716.0,
+      "std": 0.0
+    },
+    "ConnectionSparsity": {
+      "mean": 0.0,
+      "std": 0.0
+    },
+    "ActivationSparsity": {
+      "mean": 0.34192592592592597,
+      "std": 0.043016970977688966
+    },
+    "SynapticOperations": {
+      "Effective_MACs": {
+        "mean": 788.56571,
+        "std": 61.52269510053073
+      },
+      "Effective_ACs": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "Dense": {
+        "mean": 1584.0,
+        "std": 0.0
+      }
+    }
+  },
+  "runs": [
+    {
+      "Footprint": 6716,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.29688888888888904,
+      "SynapticOperations": {
+        "Effective_MACs": 866.68642,
+        "Effective_ACs": 0.0,
+        "Dense": 1584.0
+      }
+    },
+    {
+      "Footprint": 6716,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.39986250000000007,
+      "SynapticOperations": {
+        "Effective_MACs": 716.33264,
+        "Effective_ACs": 0.0,
+        "Dense": 1584.0
+      }
+    },
+    {
+      "Footprint": 6716,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.3290263888888888,
+      "SynapticOperations": {
+        "Effective_MACs": 782.67807,
+        "Effective_ACs": 0.0,
+        "Dense": 1584.0
+      }
+    }
+  ]
+}

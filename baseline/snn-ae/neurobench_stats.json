@@ -1,0 +1,62 @@
+{
+  "summary": {
+    "Footprint": {
+      "mean": 6836.0,
+      "std": 0.0
+    },
+    "ConnectionSparsity": {
+      "mean": 0.0,
+      "std": 0.0
+    },
+    "ActivationSparsity": {
+      "mean": 0.800833092982456,
+      "std": 0.030279297585696616
+    },
+    "SynapticOperations": {
+      "Effective_MACs": {
+        "mean": 78.37392,
+        "std": 0.0
+      },
+      "Effective_ACs": {
+        "mean": 5757.372123333334,
+        "std": 774.0318780074105
+      },
+      "Dense": {
+        "mean": 23016.0,
+        "std": 0.0
+      }
+    }
+  },
+  "runs": [
+    {
+      "Footprint": 6836,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.7658420052631575,
+      "SynapticOperations": {
+        "Effective_MACs": 78.37392,
+        "Effective_ACs": 6685.27835,
+        "Dense": 23016.0
+      }
+    },
+    {
+      "Footprint": 6836,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.8397055315789473,
+      "SynapticOperations": {
+        "Effective_MACs": 78.37392,
+        "Effective_ACs": 4790.497,
+        "Dense": 23016.0
+      }
+    },
+    {
+      "Footprint": 6836,
+      "ConnectionSparsity": 0.0,
+      "ActivationSparsity": 0.7969517421052631,
+      "SynapticOperations": {
+        "Effective_MACs": 78.37392,
+        "Effective_ACs": 5796.34102,
+        "Dense": 23016.0
+      }
+    }
+  ]
+}
