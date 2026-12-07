@@ -1,0 +1,14 @@
+beta: 0.9
+input_dim: 19
+latent_dim: 4
+layers:
+- 24
+- 12
+lr: 0.001
+model: SNNAE
+num_epochs: 400
+num_nets: 3
+num_steps: 20
+qpr: 8
+quant: false
+thresh: 1.2

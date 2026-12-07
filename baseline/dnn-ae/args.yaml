@@ -1,0 +1,11 @@
+input_dim: 19
+latent_dim: 4
+layers:
+- 24
+- 12
+lr: 0.001
+model: AE
+num_epochs: 400
+num_nets: 3
+qpr: 8
+quant: false
