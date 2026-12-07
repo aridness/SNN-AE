@@ -305,9 +305,9 @@ class SNNAE(nn.Module):
         fig, ax = plt.subplots(figsize=(4, 4))
         ax.set_box_aspect(1)
         if labels:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         else:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
@@ -334,9 +334,9 @@ class SNNAE(nn.Module):
             tpr = np.nan_to_num(tpr)
             inv_fpr = 1 / fpr
             if labels:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
             else:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
@@ -568,9 +568,9 @@ class SNNAEspike(nn.Module):
         fig, ax = plt.subplots(figsize=(4, 4))
         ax.set_box_aspect(1)
         if labels:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         else:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
@@ -594,9 +594,9 @@ class SNNAEspike(nn.Module):
             tpr = np.nan_to_num(tpr)
             inv_fpr = 1 / fpr
             if labels:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
             else:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
@@ -776,9 +776,9 @@ class AE(nn.Module):
         fig, ax = plt.subplots(figsize=(4, 4))
         ax.set_box_aspect(1)
         if labels:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'{labels[0]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         else:
-            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+            ax.plot(tpr, inv_fpr, color='b', lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
@@ -802,9 +802,9 @@ class AE(nn.Module):
             tpr = np.nan_to_num(tpr)
             inv_fpr = 1 / fpr
             if labels:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'{labels[i]}, AUC={roc_auc:.3f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
             else:
-                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}')
+                ax.plot(tpr, inv_fpr, color=colors[i], lw=2, label=f'AUC={roc_auc:.2f}, $\epsilon_b^{{(0.3)}}$={inv_fpr_at_0_3:.0f}') # type: ignore
         ax.plot([1-i/10000 for i in range(10000)], [1/(1-i/10000) for i in range(10000)], color='gray', linestyle='--')
         ax.set_yscale('log')
         ax.set_xlabel(r'$\epsilon_s$', fontsize=16)
