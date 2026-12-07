@@ -116,9 +116,9 @@ def profile_directory(baseline_dir, test_loader, is_snn=True):
         benchmark = Benchmark(
             nb_model,
             test_loader,
-            preprocessors=[],
-            postprocessors=[],
-            metrics=[static_metrics, workload_metrics], # type: ignore
+            [],  # preprocessors
+            [],  # postprocessors
+            [static_metrics, workload_metrics], # metrics
         ) # type: ignore
         metrics = benchmark.run()
         per_run_results.append(metrics)
