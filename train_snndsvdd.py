@@ -9,20 +9,17 @@ import numpy as np
 import torch
 from sklearn.metrics import roc_auc_score, roc_curve
 
+from config import OUT_DIR
 from snndsvdd import SNNDSVDD, dsvdd_loss
+from train_baseline import GPUBatchLoader, build_dataloaders
 
 try:
     import yaml  # type: ignore
 except ImportError:
     yaml = None
 
-try:
-    from train_baseline import GPUBatchLoader, get_cms_data  # type: ignore
-except ImportError as exc:
-    raise ImportError(
-        "Could not import GPUBatchLoader and get_cms_data from train_baseline.py. "
-        "Run from the SNN-AE repository root."
-    ) from exc
+SIGNAL_KEYS = ("A4l", "h0", "hc", "LQ")
+EXPECTED_INPUT_DIM = 19
 
 
 def set_seed(seed: int) -> None:
@@ -47,18 +44,12 @@ def compute_physics_metrics(
     roc_auc = float(roc_auc_score(y_true, y_score))
     fpr, tpr, _ = roc_curve(y_true, y_score)
 
-    # Background rejection 1/eps_b at target signal efficiency eps_s = 0.3
     idx = int(np.argmin(np.abs(tpr - target_tpr)))
     eps_b = max(float(fpr[idx]), 1e-12)
     inv_eps_b_at_03 = 1.0 / eps_b
 
-    # SIC = eps_s / sqrt(eps_b) over non-degenerate points
     valid = (tpr > 0.0) & (fpr > 0.0)
-    if np.any(valid):
-        sic = tpr[valid] / np.sqrt(fpr[valid])
-        max_sic = float(np.max(sic))
-    else:
-        max_sic = 0.0
+    max_sic = float(np.max(tpr[valid] / np.sqrt(fpr[valid]))) if np.any(valid) else 0.0
 
     return {
         "roc_auc": roc_auc,
@@ -68,54 +59,28 @@ def compute_physics_metrics(
 
 
 @torch.no_grad()
-def score_loader(
+def score_labeled_loader(
     model: SNNDSVDD,
-    loader: Any,
+    loader: GPUBatchLoader,
     device: torch.device,
-) -> Tuple[np.ndarray, float]:
+) -> Tuple[np.ndarray, np.ndarray, float]:
     model.eval()
     scores_list: List[np.ndarray] = []
+    labels_list: List[np.ndarray] = []
     spk_rates: List[float] = []
 
-    for batch in loader:
-        x = batch[0] if isinstance(batch, (tuple, list)) else batch
+    for x, y in loader:
         x = x.to(device=device, dtype=torch.float32, non_blocking=True)
         z, avg_spk_rate = model(x)
         s = model.anomaly_score(z).detach().cpu().numpy()
         scores_list.append(s)
+        labels_list.append(y.detach().cpu().numpy())
         spk_rates.append(float(avg_spk_rate.detach().item()))
 
     scores = np.concatenate(scores_list, axis=0) if scores_list else np.array([], dtype=np.float32)
+    labels = np.concatenate(labels_list, axis=0) if labels_list else np.array([], dtype=np.float32)
     mean_spk_rate = float(np.mean(spk_rates)) if spk_rates else 0.0
-    return scores, mean_spk_rate
-
-
-def extract_eval_loaders(cms_data: Any, batch_size: int) -> Tuple[Any, Any, Dict[str, Any]]:
-    """
-    Adapts get_cms_data output to (train_loader, bg_val_loader, bsm_signal_loaders).
-    Update keys here if Dillon's get_cms_data returns a different tuple/dict layout.
-    """
-    if isinstance(cms_data, dict):
-        train_loader = cms_data["train"]
-        bg_val_loader = cms_data.get("val_bg", cms_data.get("test_bg"))
-        bsm_loaders = cms_data.get("signals", {})
-        return train_loader, bg_val_loader, bsm_loaders
-
-    if isinstance(cms_data, (tuple, list)):
-        if len(cms_data) == 3:
-            train_data, bg_data, bsm_data = cms_data
-            train_loader = GPUBatchLoader(train_data, batch_size=batch_size, shuffle=True) # type: ignore
-            bg_val_loader = GPUBatchLoader(bg_data, batch_size=batch_size, shuffle=False) # type: ignore
-            if isinstance(bsm_data, dict):
-                bsm_loaders = {
-                    k: GPUBatchLoader(v, batch_size=batch_size, shuffle=False) # type: ignore
-                    for k, v in bsm_data.items()
-                }
-            else:
-                bsm_loaders = {"BSM": GPUBatchLoader(bsm_data, batch_size=batch_size, shuffle=False)} # type: ignore
-            return train_loader, bg_val_loader, bsm_loaders
-
-    raise TypeError(f"Unsupported get_cms_data return structure: {type(cms_data)}")
+    return scores, labels, mean_spk_rate
 
 
 def save_run_config(run_dir: Path, cfg: Dict[str, Any]) -> None:
@@ -127,19 +92,29 @@ def save_run_config(run_dir: Path, cfg: Dict[str, Any]) -> None:
         json.dump(cfg, f, indent=2)
 
 
+def resolve_baseline_ckpt(baseline_dir: str, net_idx: int) -> Path:
+    candidates = [
+        Path(baseline_dir) / f"net_{net_idx}_weights.pt",
+        Path(OUT_DIR) / "snn-ae" / f"net_{net_idx}_weights.pt",
+    ]
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
+
+
 def train_one_net(
     net_idx: int,
     args: argparse.Namespace,
-    train_loader: Any,
-    bg_val_loader: Any,
-    bsm_loaders: Dict[str, Any],
+    input_dim: int,
+    loaders: Dict[str, GPUBatchLoader],
     run_dir: Path,
     device: torch.device,
 ) -> Dict[str, Any]:
     set_seed(args.seed + net_idx)
 
     model = SNNDSVDD(
-        input_dim=args.input_dim,
+        input_dim=input_dim,
         hidden_dims=(24, 12),
         latent_dim=args.latent_dim,
         num_steps=args.num_steps,
@@ -149,7 +124,7 @@ def train_one_net(
         dist_metric=args.dist,
     ).to(device)
 
-    ae_ckpt = Path(args.baseline_dir) / f"net_{net_idx}_weights.pt"
+    ae_ckpt = resolve_baseline_ckpt(args.baseline_dir, net_idx)
     init_info: Dict[str, Any] = {"checkpoint": str(ae_ckpt), "loaded": []}
     if ae_ckpt.exists():
         init_info = model.load_ae_encoder_weights(
@@ -157,11 +132,18 @@ def train_one_net(
             scale_final_to_thresh=0.8,
             map_location="cpu",
         )
+        if args.latent_dim == 4:
+            loaded_set = set(init_info.get("loaded", []))
+            required = {0, 2, 4}
+            if not required.issubset(loaded_set):
+                raise RuntimeError(
+                    f"Strict Dz=4 AE weight load failed for {ae_ckpt}: loaded={init_info.get('loaded')}"
+                )
     elif args.latent_dim == 4:
         raise FileNotFoundError(f"Missing baseline AE weights for Dz=4: {ae_ckpt}")
 
     # Compute clamped center c AFTER loading AE encoder weights
-    model.init_center_from_loader(train_loader, device=device, eps=args.center_eps)
+    model.init_center_from_loader(loaders["train"], device=device, eps=args.center_eps)
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -184,8 +166,7 @@ def train_one_net(
             "steps": 0,
         }
 
-        for batch in train_loader:
-            x = batch[0] if isinstance(batch, (tuple, list)) else batch
+        for x, _ in loaders["train"]:
             x = x.to(device=device, dtype=torch.float32, non_blocking=True)
 
             optimizer.zero_grad(set_to_none=True)
@@ -219,29 +200,27 @@ def train_one_net(
             "avg_spk_rate": epoch_stats["avg_spk_rate"] / steps,
         }
 
-        # Validation & BSM sensitivity metrics
-        if bg_val_loader is not None and bsm_loaders:
-            bg_scores, val_spk_rate = score_loader(model, bg_val_loader, device)
-            row["val_spk_rate"] = val_spk_rate
-            per_signal: Dict[str, Dict[str, float]] = {}
-            for sig_name, sig_loader in bsm_loaders.items():
-                sig_scores, _ = score_loader(model, sig_loader, device)
-                per_signal[sig_name] = compute_physics_metrics(bg_scores, sig_scores, target_tpr=0.3)
-            row["signals"] = per_signal
-            mean_auc = float(np.mean([v["roc_auc"] for v in per_signal.values()]))
-            mean_inv_eps = float(np.mean([v["inv_eps_b_at_03"] for v in per_signal.values()]))
-            mean_sic = float(np.mean([v["max_sic"] for v in per_signal.values()]))
-            row["mean_roc_auc"] = mean_auc
-            row["mean_inv_eps_b_at_03"] = mean_inv_eps
-            row["mean_max_sic"] = mean_sic
+        per_signal: Dict[str, Dict[str, float]] = {}
+        spk_rates_eval: List[float] = []
+        for sig in SIGNAL_KEYS:
+            scores, labels, spk_rate = score_labeled_loader(model, loaders[sig], device)
+            spk_rates_eval.append(spk_rate)
+            bg_scores = scores[labels == 0]
+            sig_scores = scores[labels == 1]
+            per_signal[sig] = compute_physics_metrics(bg_scores, sig_scores, target_tpr=0.3)
 
-            if mean_auc > best_auc:
-                best_auc = mean_auc
-                best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-        else:
-            mean_auc = -1.0
-            mean_inv_eps = 0.0
-            mean_sic = 0.0
+        row["eval_spk_rate"] = float(np.mean(spk_rates_eval)) if spk_rates_eval else 0.0
+        row["signals"] = per_signal
+        mean_auc = float(np.mean([v["roc_auc"] for v in per_signal.values()]))
+        mean_inv_eps = float(np.mean([v["inv_eps_b_at_03"] for v in per_signal.values()]))
+        mean_sic = float(np.mean([v["max_sic"] for v in per_signal.values()]))
+        row["mean_roc_auc"] = mean_auc
+        row["mean_inv_eps_b_at_03"] = mean_inv_eps
+        row["mean_max_sic"] = mean_sic
+
+        if mean_auc > best_auc:
+            best_auc = mean_auc
+            best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
 
         history.append(row)
         collapse_flag = row["avg_spk_rate"] <= 0.05 or row["latent_std_mean"] < args.gamma
@@ -259,6 +238,7 @@ def train_one_net(
 
     net_report = {
         "net_idx": net_idx,
+        "input_dim": input_dim,
         "init_info": init_info,
         "center": model.center.detach().cpu().tolist(), # type: ignore
         "best_mean_roc_auc": best_auc,
@@ -275,13 +255,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--latent_dim", type=int, default=4, choices=[4, 10, 16])
     p.add_argument("--readout", type=str, default="membrane", choices=["membrane", "spike"])
     p.add_argument("--dist", type=str, default="l2", choices=["l1", "l2"])
-    p.add_argument("--input_dim", type=int, default=19)
+    p.add_argument("--num_events_per_class", type=int, default=100000)
     p.add_argument("--num_steps", type=int, default=20)
     p.add_argument("--beta", type=float, default=0.9)
     p.add_argument("--thresh", type=float, default=1.2)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--num_nets", type=int, default=3)
-    p.add_argument("--batch_size", type=int, default=512)
+    p.add_argument("--batch_size", type=int, default=1000)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight_decay", type=float, default=1e-5)
     p.add_argument("--lambda_var", type=float, default=1.0)
@@ -290,7 +270,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--grad_clip", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--baseline_dir", type=str, default="baseline/snn-ae")
-    p.add_argument("--runs_dir", type=str, default="runs")
+    p.add_argument("--runs_dir", type=str, default=os.path.join(OUT_DIR, "runs"))
     p.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -301,12 +281,21 @@ def main() -> None:
         raise ValueError("Spike readout requires --dist l1.")
 
     device = torch.device(args.device)
+    input_dim, loaders = build_dataloaders(
+        num_events_per_class=args.num_events_per_class,
+        batch_size=args.batch_size,
+        device=device,
+    )
+    if input_dim != EXPECTED_INPUT_DIM:
+        raise ValueError(
+            f"Expected input_dim={EXPECTED_INPUT_DIM} to match baseline/snn-ae weights (24, 19), "
+            f"got {input_dim}. Verify drop_angles=True in get_cms_data()."
+        )
+
     run_name = f"dsvdd_{args.readout}_{args.dist}_dz{args.latent_dim}"
     run_dir = Path(args.runs_dir) / run_name
-    save_run_config(run_dir, vars(args))
-
-    cms_data = get_cms_data()
-    train_loader, bg_val_loader, bsm_loaders = extract_eval_loaders(cms_data, args.batch_size)
+    cfg = vars(args) | {"input_dim": input_dim}
+    save_run_config(run_dir, cfg)
 
     reports = []
     for net_idx in range(args.num_nets):
@@ -314,9 +303,8 @@ def main() -> None:
             train_one_net(
                 net_idx=net_idx,
                 args=args,
-                train_loader=train_loader,
-                bg_val_loader=bg_val_loader,
-                bsm_loaders=bsm_loaders,
+                input_dim=input_dim,
+                loaders=loaders,
                 run_dir=run_dir,
                 device=device,
             )
@@ -324,6 +312,7 @@ def main() -> None:
 
     summary = {
         "run_name": run_name,
+        "input_dim": input_dim,
         "num_nets": args.num_nets,
         "best_mean_roc_aucs": [r["best_mean_roc_auc"] for r in reports],
         "mean_best_roc_auc": float(np.mean([r["best_mean_roc_auc"] for r in reports])),
