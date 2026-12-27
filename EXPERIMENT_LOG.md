@@ -1,6 +1,7 @@
 # Experiment Log — Decoder-Free Spiking Deep SVDD for LHC L1 Anomaly Detection
 
 ## 0. Environment, Data & Reproducibility Protocol
+
 * **Repository:** `https://github.com/aridness/SNN-AE` (forked from `bmdillon/snn-autoencoders`)
 * **Line Endings:** Enforced LF (`* text=auto eol=lf`) via `.gitattributes` across Windows VS Code and Kaggle Linux containers.
 * **Software Stack:** Python 3.12+ (Kaggle), PyTorch 2.x, `snnTorch 1.0.0`, `neurobench 2.4.0`, `hls4ml[snn]`, `PyYAML`, `scikit-learn`.
@@ -15,6 +16,7 @@
 ---
 
 ## Stage 1: Baseline Reproduction (`DNN-AE` & `SNN-AE`)
+
 * **Status:** Completed
 * **Scripts:** `train_baseline.py`, `snnae.py`
 * **Artifacts:** `baseline/dnn-ae/`, `baseline/snn-ae/` (`args.yaml`, `stats.txt`, `roc.png`, `net_0..2_weights.pt`)
@@ -24,6 +26,7 @@
   * `SNN-AE` Temporal Params: `num_steps=20`, LIF decay `beta=0.9`, threshold `thresh=1.2` (final decoder layer threshold `1000 * thresh` for continuous membrane readout). Input linear projection `encoder_layers[0]` computed once outside the $T=20$ loop.
 
 ### Stage 1 Physics Results (`stats.txt`)
+
 | Signal | DNN-AE AUC | SNN-AE AUC | DNN-AE $\epsilon_b^{-1}$ ($\epsilon_s=0.3$) | SNN-AE $\epsilon_b^{-1}$ ($\epsilon_s=0.3$) |
 | :--- | :--- | :--- | :--- | :--- |
 | **$A \to 4\ell$ (`A4l`)** | $0.8860 \pm 0.0174$ | $0.8871 \pm 0.0045$ | $471.24 \pm 195.01$ | $241.53 \pm 53.88$ |
@@ -38,6 +41,7 @@
 ---
 
 ## Stage 2: Baseline Hardware & Workload Profiling (`NeuroBench`)
+
 * **Status:** Completed
 * **Script:** `profile_neurobench.py`
 * **Artifacts:** `baseline/dnn-ae/neurobench_stats.json`, `baseline/snn-ae/neurobench_stats.json`
@@ -46,6 +50,7 @@
   * Wrapped `SNNAE` with `SNNTorchModel(..., custom_forward=True)` and `.unsqueeze(0)` to match `NeuroBench 2.4.0`'s batch-first transpose convention.
 
 ### Stage 2 Hardware Metrics (`neurobench_stats.json`)
+
 | Metric | DNN-AE | SNN-AE | Notes |
 | :--- | :--- | :--- | :--- |
 | **Footprint (Bytes)** | $6,716.0 \pm 0.0$ | $6,836.0 \pm 0.0$ | Full encoder + decoder parameters |
@@ -58,6 +63,7 @@
 ---
 
 ## Stage 3: Decoder-Free Spiking Deep SVDD (`SNN-DSVDD`) Implementation
+
 * **Status:** In Progress
 * **Scripts:** `snn_dsvdd.py`, `train_dsvdd.py`
 * **Git Commit:** `<COMMIT_HASH>`
@@ -75,11 +81,13 @@
 ---
 
 ## Stage 4: Multi-Seed Ablation & Latent Width Sweep ($D_z \in \{4, 10, 16\}$)
+
 * **Status:** Pending
 * **Artifacts:** `runs/<method>_<readout>_dz<dim>/` (`args.yaml`, `metrics.json`, `seed_0..2_weights.pt`)
 * **Git Commit:** `<COMMIT_HASH>`
 
 ### Stage 4 Summary Table (Mean ± Std across 3 seeds)
+
 | Model Variant | $D_z$ | `A4l` AUC / $\epsilon_b^{-1}(0.3)$ | `h0` AUC / $\epsilon_b^{-1}(0.3)$ | `hc` AUC / $\epsilon_b^{-1}(0.3)$ | `LQ` AUC / $\epsilon_b^{-1}(0.3)$ | Footprint (B) | Effective ACs |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `SNN-AE` (Baseline) | 4 | `0.8871 / 241.53` | `0.7278 / 19.30` | `0.8997 / 85.98` | `0.8356 / 32.94` | `6,836` | `5,757.37` |
@@ -94,6 +102,7 @@
 ---
 
 ## Stage 5: FPGA Firmware & Latency Verification (`hls4ml[snn]`)
+
 * **Status:** Pending
 * **Script:** `synthesize_hls4ml.py`
 * **Target Part & Clock:** `<PART_NAME>` @ `<CLOCK_NS>` ns (`window_size=20`)
