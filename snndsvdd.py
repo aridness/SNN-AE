@@ -74,6 +74,50 @@ class SNNDSVDD(nn.Module):
         # Registered as a buffer so c moves with .to(device) and saves in state_dict
         self.register_buffer("center", torch.zeros(latent_dim))
 
+    def forward_with_rates(self, x: torch.Tensor) -> tuple:
+        cur_encode_0 = self.encoder_layers[0](x)
+
+        # initialize hidden LIF
+        mem1 = self.encoder_layers[1].init_leaky()  # type: ignore
+        mem2 = self.encoder_layers[3].init_leaky()  # type: ignore
+
+        # final readout state
+        out = None
+        mem3 = self.encoder_layers[5].init_leaky() if self.readout_mode == "spike" else None  # type: ignore
+
+        # tracking hidden firing rates for collapse diagnostics
+        spk1_sum = 0.0
+        spk2_sum = 0.0
+
+        for _ in range(self.num_steps):
+            spk1, mem1 = self.encoder_layers[1](cur_encode_0, mem1)
+            cur2 = self.encoder_layers[2](spk1)
+            spk2, mem2 = self.encoder_layers[3](cur2, mem2)
+            cur3 = self.encoder_layers[4](spk2)
+
+            spk1_sum = spk1_sum + spk1.detach().mean()
+            spk2_sum = spk2_sum + spk2.detach().mean()
+
+            # update out for membrane and spike
+            if self.readout_mode == "membrane":
+                # Final-step membrane potential u_T(x) after the last Linear layer
+                out = cur3
+            else:
+                spk3, mem3 = self.encoder_layers[5](cur3, mem3)
+                out = spk3 if out is None else out + spk3
+
+        z = out if self.readout_mode == "membrane" else out / self.num_steps # type: ignore
+
+        spk1_rate = spk1_sum / float(self.num_steps)
+        spk2_rate = spk2_sum / float(self.num_steps)
+        avg_spk_rate = 0.5 * (spk1_rate + spk2_rate)
+        return z, avg_spk_rate, spk1_rate, spk2_rate
+
+    def forward(self, x: torch.Tensor) -> tuple:
+        z, avg_spk_rate, _, _ = self.forward_with_rates(x)
+        return z, avg_spk_rate
+
+    '''
     def forward(self, x: torch.Tensor) -> tuple:
         cur_encode_0 = self.encoder_layers[0](x)
 
@@ -116,6 +160,7 @@ class SNNDSVDD(nn.Module):
         if self.dist_metric == "l2":
             return (diff ** 2).sum(dim=-1)
         return diff.abs().sum(dim=-1)
+    '''
 
     @torch.no_grad()
     def init_center_from_loader(

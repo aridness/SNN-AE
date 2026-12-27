@@ -53,6 +53,7 @@ def compute_physics_metrics(
 
     return {
         "roc_auc": roc_auc,
+        "inv_roc_auc": 1.0 - roc_auc,
         "inv_eps_b_at_03": inv_eps_b_at_03,
         "max_sic": max_sic,
     }
@@ -72,7 +73,7 @@ def score_labeled_loader(
     for x, y in loader:
         x = x.to(device=device, dtype=torch.float32, non_blocking=True)
         z, avg_spk_rate = model(x)
-        s = model.anomaly_score(z).detach().cpu().numpy()
+        s = model.anomaly_score(z).detach().cpu().numpy() # type: ignore
         scores_list.append(s)
         labels_list.append(y.detach().cpu().numpy())
         spk_rates.append(float(avg_spk_rate.detach().item()))
@@ -144,6 +145,12 @@ def train_one_net(
 
     # Compute clamped center c AFTER loading AE encoder weights
     model.init_center_from_loader(loaders["train"], device=device, eps=args.center_eps)
+    c_vec = model.center.detach().cpu() # type: ignore
+    print(
+        f"[net {net_idx}] init center norm={c_vec.norm().item():.4f} "
+        f"vals={[round(v, 4) for v in c_vec.tolist()]}",
+        flush=True,
+    )
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -161,8 +168,11 @@ def train_one_net(
             "loss_total": 0.0,
             "loss_data": 0.0,
             "loss_var_floor": 0.0,
+            "loss_spk_floor": 0.0,
             "latent_std_mean": 0.0,
             "avg_spk_rate": 0.0,
+            "spk1_rate": 0.0,
+            "spk2_rate": 0.0,
             "steps": 0,
         }
 
@@ -170,7 +180,13 @@ def train_one_net(
             x = x.to(device=device, dtype=torch.float32, non_blocking=True)
 
             optimizer.zero_grad(set_to_none=True)
-            z, avg_spk_rate = model(x)
+            if hasattr(model, "forward_with_rates"):
+                z, avg_spk_rate, spk1_rate, spk2_rate = model.forward_with_rates(x)  # type: ignore[attr-defined]
+            else:
+                z, avg_spk_rate = model(x)
+                spk1_rate = avg_spk_rate
+                spk2_rate = avg_spk_rate
+
             loss, metrics = dsvdd_loss(
                 z=z,
                 center=model.center, # type: ignore
@@ -178,16 +194,27 @@ def train_one_net(
                 lambda_var=args.lambda_var,
                 gamma=args.gamma,
             )
+
+            spk_floor_pen = torch.zeros((), device=device, dtype=loss.dtype)
+            if args.lambda_spk > 0.0:
+                spk_floor_pen = torch.relu(
+                    torch.tensor(0.05, device=device, dtype=loss.dtype) - avg_spk_rate
+                )
+                loss = loss + args.lambda_spk * spk_floor_pen
+
             loss.backward()
             if args.grad_clip > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             optimizer.step()
 
-            epoch_stats["loss_total"] += metrics["loss_total"]
+            epoch_stats["loss_total"] += float(loss.detach().item())
             epoch_stats["loss_data"] += metrics["loss_data"]
             epoch_stats["loss_var_floor"] += metrics["loss_var_floor"]
+            epoch_stats["loss_spk_floor"] += float(spk_floor_pen.detach().item())
             epoch_stats["latent_std_mean"] += metrics["latent_std_mean"]
             epoch_stats["avg_spk_rate"] += float(avg_spk_rate.detach().item())
+            epoch_stats["spk1_rate"] += float(spk1_rate.detach().item())
+            epoch_stats["spk2_rate"] += float(spk2_rate.detach().item())
             epoch_stats["steps"] += 1
 
         steps = max(epoch_stats["steps"], 1)
@@ -196,8 +223,11 @@ def train_one_net(
             "loss_total": epoch_stats["loss_total"] / steps,
             "loss_data": epoch_stats["loss_data"] / steps,
             "loss_var_floor": epoch_stats["loss_var_floor"] / steps,
+            "loss_spk_floor": epoch_stats["loss_spk_floor"] / steps,
             "latent_std_mean": epoch_stats["latent_std_mean"] / steps,
             "avg_spk_rate": epoch_stats["avg_spk_rate"] / steps,
+            "spk1_rate": epoch_stats["spk1_rate"] / steps,
+            "spk2_rate": epoch_stats["spk2_rate"] / steps,
         }
 
         per_signal: Dict[str, Dict[str, float]] = {}
@@ -212,9 +242,11 @@ def train_one_net(
         row["eval_spk_rate"] = float(np.mean(spk_rates_eval)) if spk_rates_eval else 0.0
         row["signals"] = per_signal
         mean_auc = float(np.mean([v["roc_auc"] for v in per_signal.values()]))
+        mean_inv_auc = float(np.mean([v["inv_roc_auc"] for v in per_signal.values()]))
         mean_inv_eps = float(np.mean([v["inv_eps_b_at_03"] for v in per_signal.values()]))
         mean_sic = float(np.mean([v["max_sic"] for v in per_signal.values()]))
         row["mean_roc_auc"] = mean_auc
+        row["mean_inv_roc_auc"] = mean_inv_auc
         row["mean_inv_eps_b_at_03"] = mean_inv_eps
         row["mean_max_sic"] = mean_sic
 
@@ -228,7 +260,9 @@ def train_one_net(
             f"[net {net_idx} | ep {epoch:03d}/{args.epochs:03d}] "
             f"loss={row['loss_total']:.4f} var_pen={row['loss_var_floor']:.4f} "
             f"std={row['latent_std_mean']:.4f} spk={row['avg_spk_rate']:.4f} "
-            f"auc={mean_auc:.4f} 1/eb@0.3={mean_inv_eps:.1f} sic={mean_sic:.2f}"
+            f"(s1={row['spk1_rate']:.4f}, s2={row['spk2_rate']:.4f}) "
+            f"auc={mean_auc:.4f} (1-auc={mean_inv_auc:.4f}) "
+            f"1/eb@0.3={mean_inv_eps:.1f} sic={mean_sic:.2f}"
             f"{' [COLLAPSE_WARN]' if collapse_flag else ''}",
             flush=True,
         )
@@ -265,6 +299,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight_decay", type=float, default=1e-5)
     p.add_argument("--lambda_var", type=float, default=1.0)
+    p.add_argument("--lambda_spk", type=float, default=0.0)
     p.add_argument("--gamma", type=float, default=0.1)
     p.add_argument("--center_eps", type=float, default=0.05)
     p.add_argument("--grad_clip", type=float, default=1.0)
