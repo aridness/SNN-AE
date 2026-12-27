@@ -117,6 +117,12 @@ class SNNDSVDD(nn.Module):
         z, avg_spk_rate, _, _ = self.forward_with_rates(x)
         return z, avg_spk_rate
 
+    def anomaly_score(self, z: torch.Tensor) -> torch.Tensor:
+        diff = z - self.center.unsqueeze(0)  # type: ignore
+        if self.dist_metric == "l2":
+            return (diff ** 2).sum(dim=-1)
+        return diff.abs().sum(dim=-1)
+
     '''
     def forward(self, x: torch.Tensor) -> tuple:
         cur_encode_0 = self.encoder_layers[0](x)
