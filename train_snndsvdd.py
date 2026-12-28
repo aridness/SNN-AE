@@ -10,7 +10,7 @@ import torch
 from sklearn.metrics import roc_auc_score, roc_curve
 
 from config import OUT_DIR
-from snndsvdd import SNNDSVDD, dsvdd_loss
+from snndsvdd import SNNDSVDD, dsvdd_loss, spk_floor_loss
 from train_baseline import GPUBatchLoader, build_dataloaders
 
 try:
@@ -73,7 +73,15 @@ def score_labeled_loader(
     for x, y in loader:
         x = x.to(device=device, dtype=torch.float32, non_blocking=True)
         z, avg_spk_rate = model(x)
-        s = model.anomaly_score(z).detach().cpu().numpy() # type: ignore
+        if hasattr(model, "anomaly_score"):
+            s = model.anomaly_score(z).detach().cpu().numpy()  # type: ignore[attr-defined]
+        else:
+            diff = z - model.center.unsqueeze(0)  # type: ignore[attr-defined]
+            s = (
+                (diff ** 2).sum(dim=-1).detach().cpu().numpy()
+                if model.dist_metric == "l2"  # type: ignore[attr-defined]
+                else diff.abs().sum(dim=-1).detach().cpu().numpy()
+            )
         scores_list.append(s)
         labels_list.append(y.detach().cpu().numpy())
         spk_rates.append(float(avg_spk_rate.detach().item()))
@@ -126,26 +134,32 @@ def train_one_net(
     ).to(device)
 
     ae_ckpt = resolve_baseline_ckpt(args.baseline_dir, net_idx)
-    init_info: Dict[str, Any] = {"checkpoint": str(ae_ckpt), "loaded": []}
-    if ae_ckpt.exists():
-        init_info = model.load_ae_encoder_weights(
-            ae_ckpt,
-            scale_final_to_thresh=0.8,
-            map_location="cpu",
-        )
-        if args.latent_dim == 4:
-            loaded_set = set(init_info.get("loaded", []))
-            required = {0, 2, 4}
-            if not required.issubset(loaded_set):
-                raise RuntimeError(
-                    f"Strict Dz=4 AE weight load failed for {ae_ckpt}: loaded={init_info.get('loaded')}"
-                )
-    elif args.latent_dim == 4:
-        raise FileNotFoundError(f"Missing baseline AE weights for Dz=4: {ae_ckpt}")
+    init_info: Dict[str, Any] = {
+        "checkpoint": str(ae_ckpt),
+        "loaded": [],
+        "skipped": args.no_ae_init,
+    }
+    if not args.no_ae_init:
+        if ae_ckpt.exists():
+            init_info = model.load_ae_encoder_weights(
+                ae_ckpt,
+                scale_final_to_thresh=0.8,
+                map_location="cpu",
+            )
+            init_info["skipped"] = False
+            if args.latent_dim == 4:
+                loaded_set = set(init_info.get("loaded", []))
+                required = {0, 2, 4}
+                if not required.issubset(loaded_set):
+                    raise RuntimeError(
+                        f"Strict Dz=4 AE weight load failed for {ae_ckpt}: loaded={init_info.get('loaded')}"
+                    )
+        elif args.latent_dim == 4:
+            raise FileNotFoundError(f"Missing baseline AE weights for Dz=4: {ae_ckpt}")
 
     # Compute clamped center c AFTER loading AE encoder weights
     model.init_center_from_loader(loaders["train"], device=device, eps=args.center_eps)
-    c_vec = model.center.detach().cpu() # type: ignore
+    c_vec = model.center.detach().cpu()  # type: ignore[attr-defined]
     print(
         f"[net {net_idx}] init center norm={c_vec.norm().item():.4f} "
         f"vals={[round(v, 4) for v in c_vec.tolist()]}",
@@ -163,6 +177,10 @@ def train_one_net(
     best_state = None
 
     for epoch in range(1, args.epochs + 1):
+        freeze_now = epoch <= args.freeze_encoder_epochs
+        for param in model.encoder_layers.parameters():
+            param.requires_grad = not freeze_now
+
         model.train()
         epoch_stats = {
             "loss_total": 0.0,
@@ -189,7 +207,7 @@ def train_one_net(
 
             loss, metrics = dsvdd_loss(
                 z=z,
-                center=model.center, # type: ignore
+                center=model.center,  # type: ignore[attr-defined]
                 dist_metric=args.dist,
                 lambda_var=args.lambda_var,
                 gamma=args.gamma,
@@ -197,8 +215,11 @@ def train_one_net(
 
             spk_floor_pen = torch.zeros((), device=device, dtype=loss.dtype)
             if args.lambda_spk > 0.0:
-                spk_floor_pen = torch.relu(
-                    torch.tensor(0.05, device=device, dtype=loss.dtype) - avg_spk_rate
+                spk_floor_pen = spk_floor_loss(
+                    spk1_rate=spk1_rate,
+                    spk2_rate=spk2_rate,
+                    min_rate=args.spk_floor,
+                    per_layer=args.spk_floor_per_layer,
                 )
                 loss = loss + args.lambda_spk * spk_floor_pen
 
@@ -220,6 +241,7 @@ def train_one_net(
         steps = max(epoch_stats["steps"], 1)
         row: Dict[str, Any] = {
             "epoch": epoch,
+            "frozen_encoder": freeze_now,
             "loss_total": epoch_stats["loss_total"] / steps,
             "loss_data": epoch_stats["loss_data"] / steps,
             "loss_var_floor": epoch_stats["loss_var_floor"] / steps,
@@ -259,8 +281,8 @@ def train_one_net(
         print(
             f"[net {net_idx} | ep {epoch:03d}/{args.epochs:03d}] "
             f"loss={row['loss_total']:.4f} var_pen={row['loss_var_floor']:.4f} "
-            f"std={row['latent_std_mean']:.4f} spk={row['avg_spk_rate']:.4f} "
-            f"(s1={row['spk1_rate']:.4f}, s2={row['spk2_rate']:.4f}) "
+            f"spk_pen={row['loss_spk_floor']:.4f} std={row['latent_std_mean']:.4f} "
+            f"spk={row['avg_spk_rate']:.4f} (s1={row['spk1_rate']:.4f}, s2={row['spk2_rate']:.4f}) "
             f"auc={mean_auc:.4f} (1-auc={mean_inv_auc:.4f}) "
             f"1/eb@0.3={mean_inv_eps:.1f} sic={mean_sic:.2f}"
             f"{' [COLLAPSE_WARN]' if collapse_flag else ''}",
@@ -274,7 +296,7 @@ def train_one_net(
         "net_idx": net_idx,
         "input_dim": input_dim,
         "init_info": init_info,
-        "center": model.center.detach().cpu().tolist(), # type: ignore
+        "center": model.center.detach().cpu().tolist(),  # type: ignore[attr-defined]
         "best_mean_roc_auc": best_auc,
         "history": history,
     }
@@ -300,9 +322,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--weight_decay", type=float, default=1e-5)
     p.add_argument("--lambda_var", type=float, default=1.0)
     p.add_argument("--lambda_spk", type=float, default=0.0)
+    p.add_argument("--spk_floor", type=float, default=0.05)
+    p.add_argument("--spk_floor_per_layer", action="store_true")
     p.add_argument("--gamma", type=float, default=0.1)
     p.add_argument("--center_eps", type=float, default=0.05)
     p.add_argument("--grad_clip", type=float, default=1.0)
+    p.add_argument("--freeze_encoder_epochs", type=int, default=0)
+    p.add_argument("--no_ae_init", action="store_true")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--baseline_dir", type=str, default="baseline/snn-ae")
     p.add_argument("--runs_dir", type=str, default=os.path.join(OUT_DIR, "runs"))
@@ -327,7 +353,14 @@ def main() -> None:
             f"got {input_dim}. Verify drop_angles=True in get_cms_data()."
         )
 
-    run_name = f"dsvdd_{args.readout}_{args.dist}_dz{args.latent_dim}"
+    suffix = ""
+    if args.no_ae_init:
+        suffix += "_noinit"
+    if args.lambda_spk > 0.0:
+        suffix += f"_spk{args.lambda_spk:g}"
+        if args.spk_floor_per_layer:
+            suffix += "layer"
+    run_name = f"dsvdd_{args.readout}_{args.dist}_dz{args.latent_dim}{suffix}"
     run_dir = Path(args.runs_dir) / run_name
     cfg = vars(args) | {"input_dim": input_dim}
     save_run_config(run_dir, cfg)

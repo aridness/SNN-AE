@@ -274,3 +274,16 @@ def dsvdd_loss(
         "score_mean": float(scores.detach().mean().item()),
     }
     return total_loss, metrics
+
+def spk_floor_loss(
+    spk1_rate: torch.Tensor,
+    spk2_rate: torch.Tensor,
+    min_rate: float = 0.05,
+    per_layer: bool = True,
+) -> torch.Tensor:
+    """Training-only hinge penalty to prevent silent hidden-LIF collapse."""
+    floor = torch.as_tensor(min_rate, device=spk1_rate.device, dtype=spk1_rate.dtype)
+    if per_layer:
+        return torch.relu(floor - spk1_rate) + torch.relu(floor - spk2_rate)
+    avg_rate = 0.5 * (spk1_rate + spk2_rate)
+    return torch.relu(floor - avg_rate)
